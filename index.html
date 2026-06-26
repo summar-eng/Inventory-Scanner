@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Inventory Scanner</title>
+
+<!-- PWA: makes "Add to Home Screen" available on phones -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1A1F2E">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Inventory">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<style>
+  :root {
+    --dark:#1A1F2E; --blue:#2563EB; --lblue:#DBEAFE;
+    --green:#16A34A; --lgreen:#DCFCE7; --red:#DC2626; --lred:#FEE2E2;
+    --amber:#D97706; --lamber:#FEF3C7; --gray:#6B7280; --lgray:#F3F4F6;
+    --border:#E5E7EB; --white:#FFFFFF;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body {
+    font-family:-apple-system,'Segoe UI',Arial,sans-serif;
+    background:var(--lgray); color:var(--dark);
+    max-width:480px; margin:0 auto; padding:16px; padding-bottom:40px;
+  }
+  h1 { font-size:18px; margin-bottom:4px; }
+  .sub { font-size:12px; color:var(--gray); margin-bottom:18px; }
+  .card {
+    background:var(--white); border-radius:12px; padding:16px;
+    margin-bottom:14px; box-shadow:0 2px 10px rgba(0,0,0,0.06);
+  }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.5px;
+             color:var(--gray); margin-bottom:10px; font-weight:700; }
+  label { display:block; font-size:12px; font-weight:600; color:var(--gray);
+          margin-bottom:5px; text-transform:uppercase; letter-spacing:.4px; }
+  input {
+    width:100%; border:1.5px solid var(--border); border-radius:8px;
+    padding:10px 12px; font-size:14px; margin-bottom:12px; outline:none;
+  }
+  input:focus { border-color:var(--blue); }
+  button {
+    width:100%; border:none; border-radius:8px; padding:13px;
+    font-size:14px; font-weight:700; cursor:pointer; margin-bottom:8px;
+  }
+  .btn-primary { background:var(--blue); color:#fff; }
+  .btn-outline { background:var(--white); color:var(--dark); border:1.5px solid var(--border); }
+  .btn-dark { background:var(--dark); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+
+  #reader { width:100%; border-radius:10px; overflow:hidden; }
+  #scan-status { text-align:center; padding:10px; font-size:13px; color:var(--gray);
+                 background:var(--lgray); border-radius:8px; margin-top:10px; }
+  #scan-status.ok   { background:var(--lgreen); color:var(--green); font-weight:600; }
+  #scan-status.bad  { background:var(--lred); color:var(--red); }
+
+  .mode-row { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:14px; }
+  .mode-btn { border:2px solid var(--border); background:var(--white); border-radius:8px;
+              padding:10px; font-size:13px; font-weight:700; cursor:pointer; color:var(--gray); }
+  .mode-btn.selected { border-color:var(--blue); background:var(--lblue); color:var(--blue); }
+
+  #hw-box { display:none; text-align:center; padding:24px 10px; }
+  #hw-box .dot { width:10px; height:10px; border-radius:50%; background:var(--gray);
+                 display:inline-block; margin-right:6px; }
+  #hw-box .dot.live { background:var(--green); }
+  #hw-input { position:absolute; opacity:0; height:1px; width:1px; }
+
+  .type-row { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:12px; }
+  .type-btn { border:2px solid var(--border); background:var(--white); border-radius:8px;
+              padding:12px; font-weight:700; cursor:pointer; }
+  #type-in.selected  { border-color:var(--green); background:var(--lgreen); color:var(--green); }
+  #type-out.selected { border-color:var(--red);   background:var(--lred);   color:var(--red); }
+
+  /* Debug panel — always visible, no DevTools needed */
+  #debug-panel {
+    background:#0d1117; color:#9fef00; border-radius:10px;
+    padding:12px; font-family:'Courier New',monospace; font-size:11px;
+    max-height:220px; overflow-y:auto; white-space:pre-wrap; word-break:break-all;
+    line-height:1.5;
+  }
+  #debug-panel .err  { color:#ff6b6b; }
+  #debug-panel .ok   { color:#9fef00; }
+  #debug-panel .info { color:#6cb6ff; }
+  .debug-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+  .debug-header span { font-size:12px; font-weight:700; color:var(--gray); text-transform:uppercase; }
+  .debug-header button { width:auto; padding:5px 10px; font-size:11px; margin:0; }
+
+  .result-box { margin-top:10px; padding:10px; border-radius:8px; font-size:13px; display:none; }
+</style>
+</head>
+<body>
+
+<h1>📦 Inventory Scanner</h1>
+<div class="sub">Fresh build — debug log is always visible below, no DevTools needed</div>
+
+<!-- SETUP -->
+<div class="card">
+  <h2>1. Connect to Google Sheet</h2>
+  <label>Apps Script Web App URL</label>
+  <input type="url" id="url-input" placeholder="https://script.google.com/macros/s/.../exec">
+  <button class="btn-primary" onclick="saveUrl()">Save URL</button>
+  <button class="btn-outline" onclick="testConnection()">Test Connection</button>
+  <div id="test-result" class="result-box"></div>
+</div>
+
+<!-- SCAN MODE -->
+<div class="card">
+  <h2>2. Scan Mode</h2>
+  <div class="mode-row">
+    <button class="mode-btn selected" id="mode-cam" onclick="setMode('camera')">📷 Camera</button>
+    <button class="mode-btn" id="mode-hw" onclick="setMode('hardware')">🔌 Plug-in Scanner</button>
+  </div>
+
+  <div id="reader"></div>
+
+  <div id="hw-box">
+    <div style="font-size:36px;margin-bottom:8px">🔌</div>
+    <div style="font-weight:600;margin-bottom:4px">Plug-in scanner ready</div>
+    <div style="font-size:12px;color:var(--gray);margin-bottom:10px">Scan a code — it types like a keyboard</div>
+    <div><span class="dot" id="hw-dot"></span><span id="hw-text">Tap to focus</span></div>
+    <input type="text" id="hw-input" autocomplete="off">
+  </div>
+
+  <div id="scan-status">Point camera at a QR code</div>
+</div>
+
+<!-- TRANSACTION FORM -->
+<div class="card" id="form-card" style="display:none">
+  <h2>3. Log Transaction</h2>
+  <label>Product</label>
+  <input type="text" id="f-product" readonly>
+  <label>SKU</label>
+  <input type="text" id="f-sku" readonly>
+  <label>Type</label>
+  <div class="type-row">
+    <button class="type-btn selected" id="type-in" onclick="selectType('IN')">📥 IN</button>
+    <button class="type-btn" id="type-out" onclick="selectType('OUT')">📤 OUT</button>
+  </div>
+  <label>Quantity</label>
+  <input type="number" id="f-qty" min="1" value="1">
+  <label>Performed By</label>
+  <input type="text" id="f-user" placeholder="Your name">
+  <label>Reference (optional)</label>
+  <input type="text" id="f-ref" placeholder="PO number, request ID...">
+  <button class="btn-primary" id="submit-btn" onclick="submitTxn()">Submit Transaction</button>
+  <button class="btn-outline" onclick="resetForm()">Cancel / Scan Another</button>
+</div>
+
+<!-- TEST MODE -->
+<div class="card">
+  <h2>Test Without Scanning</h2>
+  <button class="btn-dark" onclick="simulateScan()">Simulate Scan: SKU-001</button>
+</div>
+
+<!-- DEBUG LOG -->
+<div class="card">
+  <div class="debug-header">
+    <span>Debug Log</span>
+    <button class="btn-outline" onclick="clearLog()">Clear</button>
+  </div>
+  <div id="debug-panel">Ready. Actions will log here as they happen.</div>
+</div>
+
+<script>
+// ───────────────────────── State ─────────────────────────
+let mode = 'camera';
+let scanner = null;
+let scanning = false;
+let curSku = '', curName = '', curType = 'IN';
+
+// ───────────────────────── Debug logger (always visible on screen) ─────────────────────────
+function log(msg, type) {
+  const panel = document.getElementById('debug-panel');
+  const time = new Date().toLocaleTimeString();
+  const cls = type === 'err' ? 'err' : type === 'ok' ? 'ok' : 'info';
+  const line = document.createElement('div');
+  line.className = cls;
+  line.textContent = '[' + time + '] ' + msg;
+  panel.appendChild(line);
+  panel.scrollTop = panel.scrollHeight;
+}
+function clearLog() {
+  document.getElementById('debug-panel').innerHTML = '';
+}
+
+// Catch any uncaught JS error and show it on screen too
+window.addEventListener('error', function(e) {
+  log('UNCAUGHT JS ERROR: ' + e.message + ' (line ' + e.lineno + ')', 'err');
+});
+
+log('Page loaded. URL of this page: ' + window.location.href, 'info');
+log('Page protocol: ' + window.location.protocol, 'info');
+
+// ───────────────────────── Save / load URL ─────────────────────────
+function saveUrl() {
+  const url = document.getElementById('url-input').value.trim();
+  if (!url) { log('Save URL clicked but field is empty', 'err'); return; }
+  localStorage.setItem('apps_script_url', url);
+  log('Saved URL: ' + url, 'ok');
+}
+function loadUrl() {
+  const saved = localStorage.getItem('apps_script_url') || '';
+  document.getElementById('url-input').value = saved;
+  log('Loaded saved URL from storage: ' + (saved || '(none)'), 'info');
+}
+
+// ───────────────────────── Test connection ─────────────────────────
+async function testConnection() {
+  const url = document.getElementById('url-input').value.trim();
+  const resBox = document.getElementById('test-result');
+
+  log('--- Test Connection clicked ---', 'info');
+  log('URL field contains: "' + url + '"', 'info');
+
+  if (!url) {
+    log('Aborting: URL field is empty', 'err');
+    showResult(resBox, 'URL field is empty. Paste your Web App URL above first.', 'error');
+    return;
+  }
+  if (!url.startsWith('https://script.google.com/')) {
+    log('WARNING: URL does not start with https://script.google.com/ — double check it was copied correctly', 'err');
+  }
+
+  resBox.style.display = 'none';
+  log('Calling fetch(GET) now...', 'info');
+
+  try {
+    const r = await fetch(url, { method: 'GET', redirect: 'follow' });
+    log('fetch resolved. HTTP status: ' + r.status + ' ' + r.statusText, 'ok');
+    log('Final URL after redirects: ' + r.url, 'info');
+
+    const text = await r.text();
+    log('Raw response body (first 200 chars): ' + text.slice(0, 200), 'info');
+
+    let json = null;
+    try {
+      json = JSON.parse(text);
+      log('Successfully parsed JSON: ' + JSON.stringify(json), 'ok');
+    } catch (parseErr) {
+      log('JSON.parse FAILED: ' + parseErr.message, 'err');
+    }
+
+    if (json && json.status === 'ok') {
+      showResult(resBox, 'Connected! ' + json.message, 'success');
+      log('CONNECTION TEST: SUCCESS', 'ok');
+    } else if (json) {
+      showResult(resBox, 'Got JSON back but unexpected shape: ' + JSON.stringify(json), 'warn');
+    } else {
+      showResult(resBox, 'Server responded but not with JSON. See debug log below for raw response.', 'error');
+    }
+  } catch (err) {
+    log('fetch() THREW AN ERROR: ' + err.name + ': ' + err.message, 'err');
+    showResult(resBox, 'fetch failed: ' + err.message, 'error');
+  }
+}
+
+function showResult(el, msg, type) {
+  el.style.display = 'block';
+  el.style.background = type === 'success' ? '#DCFCE7' : type === 'warn' ? '#FEF3C7' : '#FEE2E2';
+  el.style.color      = type === 'success' ? '#16A34A' : type === 'warn' ? '#D97706' : '#DC2626';
+  el.textContent = msg;
+}
+
+// ───────────────────────── Scan mode toggle ─────────────────────────
+function setMode(m) {
+  mode = m;
+  log('Switched to ' + m + ' mode', 'info');
+  document.getElementById('mode-cam').classList.toggle('selected', m === 'camera');
+  document.getElementById('mode-hw').classList.toggle('selected', m === 'hardware');
+  document.getElementById('reader').style.display = m === 'camera' ? 'block' : 'none';
+  document.getElementById('hw-box').style.display = m === 'hardware' ? 'block' : 'none';
+
+  if (m === 'camera') {
+    document.getElementById('scan-status').style.display = 'block';
+    if (!scanning) startCamera();
+  } else {
+    stopCamera();
+    focusHw();
+  }
+}
+
+// ───────────────────────── Camera scanner ─────────────────────────
+function startCamera() {
+  if (scanning) return;
+  scanner = new Html5Qrcode("reader");
+  scanner.start(
+    { facingMode: "environment" },
+    { fps: 10, qrbox: { width: 220, height: 220 } },
+    onScan,
+    () => {}
+  ).then(() => {
+    scanning = true;
+    log('Camera started successfully', 'ok');
+  }).catch((err) => {
+    log('Camera failed to start: ' + err, 'err');
+    setStatus('Camera unavailable. Try Plug-in Scanner mode or Test Mode below.', 'bad');
+  });
+}
+function stopCamera() {
+  if (scanner && scanning) {
+    scanner.stop().catch(() => {});
+    scanning = false;
+    log('Camera stopped', 'info');
+  }
+}
+function onScan(text) {
+  log('Camera decoded QR: ' + text, 'ok');
+  parseAndHandle(text);
+}
+
+// ───────────────────────── Hardware (plug-in) scanner ─────────────────────────
+function focusHw() {
+  const input = document.getElementById('hw-input');
+  input.value = '';
+  input.focus();
+  document.getElementById('hw-dot').classList.add('live');
+  document.getElementById('hw-text').textContent = 'Listening...';
+  log('Hardware input focused, ready to receive scan', 'info');
+}
+document.getElementById('hw-input').addEventListener('keydown', function(e) {
+  if (e.key === 'Enter' || e.key === 'Tab') {
+    e.preventDefault();
+    const val = this.value.trim();
+    this.value = '';
+    if (val) {
+      log('Hardware scanner input received: ' + val, 'ok');
+      parseAndHandle(val);
+    }
+  }
+});
+document.addEventListener('click', function() {
+  if (mode === 'hardware' && document.getElementById('form-card').style.display !== 'block') {
+    document.getElementById('hw-input').focus();
+  }
+});
+
+// ───────────────────────── Parse + show form ─────────────────────────
+function parseAndHandle(text) {
+  const parts = text.split(':');
+  if (parts.length >= 3 && parts[0] === 'INV') {
+    handleProduct(parts[1], parts.slice(2).join(':'));
+  } else if (text) {
+    handleProduct(text, text);
+  } else {
+    setStatus('Unrecognised scan: ' + text, 'bad');
+  }
+}
+
+function handleProduct(sku, name) {
+  if (mode === 'camera') stopCamera();
+  curSku = sku; curName = name;
+  document.getElementById('f-sku').value = sku;
+  document.getElementById('f-product').value = name;
+  document.getElementById('form-card').style.display = 'block';
+  setStatus('Scanned: ' + sku + ' — ' + name, 'ok');
+  document.getElementById('form-card').scrollIntoView({ behavior: 'smooth' });
+}
+
+function setStatus(msg, cls) {
+  const el = document.getElementById('scan-status');
+  el.textContent = msg;
+  el.className = cls || '';
+}
+
+// ───────────────────────── Type toggle ─────────────────────────
+function selectType(t) {
+  curType = t;
+  log('Transaction type set to ' + t, 'info');
+  document.getElementById('type-in').classList.toggle('selected', t === 'IN');
+  document.getElementById('type-out').classList.toggle('selected', t === 'OUT');
+}
+
+// ───────────────────────── Submit transaction ─────────────────────────
+async function submitTxn() {
+  const qty = parseInt(document.getElementById('f-qty').value);
+  const user = document.getElementById('f-user').value.trim();
+  const ref = document.getElementById('f-ref').value.trim();
+
+  log('--- Submit Transaction clicked ---', 'info');
+
+  if (!qty || qty < 1) { log('Aborting: invalid quantity', 'err'); alert('Enter a valid quantity'); return; }
+  if (!user) { log('Aborting: no user name entered', 'err'); alert('Enter your name'); return; }
+
+  const payload = {
+    sku: curSku, product: curName, type: curType,
+    quantity: qty, user: user, reference: ref,
+    timestamp: new Date().toISOString()
+  };
+  log('Payload built: ' + JSON.stringify(payload), 'info');
+
+  const url = localStorage.getItem('apps_script_url') || '';
+  const btn = document.getElementById('submit-btn');
+
+  if (!url) {
+    log('No URL saved — cannot submit to Google Sheets. Saved nowhere.', 'err');
+    alert('No Apps Script URL configured. Go to the top of the page, paste your URL, and click Save URL.');
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Submitting...';
+
+  try {
+    const formData = new URLSearchParams();
+    formData.append('data', JSON.stringify(payload));
+
+    log('Sending POST to: ' + url, 'info');
+    const r = await fetch(url, { method: 'POST', body: formData, redirect: 'follow' });
+    log('POST resolved. HTTP status: ' + r.status, 'ok');
+    log('Final URL after redirects: ' + r.url, 'info');
+
+    const text = await r.text();
+    log('Raw response (first 300 chars): ' + text.slice(0, 300), 'info');
+
+    let json;
+    try {
+      json = JSON.parse(text);
+      log('Parsed response JSON: ' + JSON.stringify(json), 'ok');
+    } catch (e) {
+      log('Could not parse response as JSON: ' + e.message, 'err');
+      throw new Error('Server did not return valid JSON — see debug log');
+    }
+
+    if (json.success === false) {
+      throw new Error(json.error || 'Script reported failure with no message');
+    }
+
+    log('SUBMIT SUCCESS — Transaction ID: ' + json.txnId + ', New stock: ' + json.newStock, 'ok');
+    alert('Success! Logged as ' + json.txnId + '. New stock: ' + json.newStock);
+    resetForm();
+
+  } catch (err) {
+    log('SUBMIT FAILED: ' + err.message, 'err');
+    alert('Submit failed: ' + err.message + '\n\nCheck the debug log at the bottom of the page for details.');
+  }
+
+  btn.disabled = false;
+  btn.textContent = 'Submit Transaction';
+}
+
+function resetForm() {
+  curSku = ''; curName = '';
+  document.getElementById('f-sku').value = '';
+  document.getElementById('f-product').value = '';
+  document.getElementById('f-qty').value = '1';
+  document.getElementById('f-ref').value = '';
+  document.getElementById('f-user').value = '';
+  document.getElementById('form-card').style.display = 'none';
+  selectType('IN');
+  setMode(mode);
+}
+
+// ───────────────────────── Test mode ─────────────────────────
+function simulateScan() {
+  log('Simulate Scan clicked', 'info');
+  handleProduct('SKU-001', 'Wireless Keyboard');
+}
+
+// ───────────────────────── Service worker (enables Add to Home Screen) ─────────────────────────
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js')
+    .then(() => log('Service worker registered (Add to Home Screen available)', 'ok'))
+    .catch((err) => log('Service worker registration failed: ' + err.message, 'err'));
+}
+
+// ───────────────────────── Init ─────────────────────────
+loadUrl();
+startCamera();
+</script>
+</body>
+</html>
